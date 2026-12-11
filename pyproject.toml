@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "liteva-sweep-bench"
+version = "0.1.0"
+description = "Train and evaluate LiteVA (ConvNeXt V2 + Prefix-MoT + Flow Matching) on SWEEP-Bench"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "PyYAML>=6.0",
+    "torch>=2.4",
+    "pyarrow>=14",
+    "Pillow>=10",
+    "numpy>=1.26",
+    "tqdm>=4.66",
+    "tensorboard>=2.16",
+    "transformers>=4.45",
+    "websockets>=13",
+    "msgpack>=1.0",
+    "pydantic>=2.0",
+    "huggingface_hub>=0.25",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+liteva-sweep-train = "liteva_sweep.train:main"
+liteva-sweep-serve = "liteva_sweep.serve:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
