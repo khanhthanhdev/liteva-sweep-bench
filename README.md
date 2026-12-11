@@ -38,11 +38,59 @@ bash scripts/setup_server.sh
 
 ---
 
-## 2. Get a Dataset
+## Running on VinUni CECS HPC (Slurm)
+
+On the VinUni CECS GPU Cluster (Server 1/2/3, including **Server 3: 4× RTX 5090**), follow the [cluster guide](https://vinuni-cecs.github.io/cecs-hpc-docs/using.html) and [rules/limits](https://vinuni-cecs.github.io/cecs-hpc-docs/rules.html):
+
+- **Login shell has no GPU** (2 cores, 8 GB RAM): only run `git clone`, `bash scripts/setup_server.sh`, editing, and `sbatch` / `srun` submission on the login shell.
+- **All GPU work goes through Slurm** (`--qos=student` max 24h, `--qos=interactive` max 4h; max **2 GPUs, 8 CPUs, 48 GB RAM** across all your jobs).
+- **Loopback-only server**: `liteva-sweep-serve` defaults to `--host 127.0.0.1` (no public-facing service) and uses a job-unique port `8000 + (SLURM_JOB_ID % 1000)`.
+- **Storage quota (80 GB soft / 100 GB hard; Server 3 `/tmp` is 10 GB soft / 20 GB hard)**:
+  - Check usage anytime with `quota -s`.
+  - Check `~/shared` before downloading large datasets; clean `uv cache clean` if caches grow.
+  - Keep `INSTALL_SIM_ASSETS=0` unless you have space within your 80 GB soft quota (~20 GB needed for all rooms/meshes).
+
+### Slurm Workflow (Copy-Paste)
+
+```bash
+cd ~/liteva-sweep-bench
+mkdir -p logs
+
+# 1. Collect single-task SWEEP-Bench demos on 1 GPU (1h, 4 CPUs, 16G RAM)
+sbatch slurm/collect_hex.sbatch
+
+# 2. Train LiteVA (4-frame exterior visual history, 1 GPU, 4 CPUs, 24G RAM, 12h)
+sbatch --export=ALL,VARIANT=hist4,MAX_STEPS=20000,CHECKPOINT_EVERY=5000,OUTPUT_DIR=runs/liteva_hex_hist4 \
+  slurm/train.sbatch
+
+# (To resume a >24h run cleanly across Slurm jobs:)
+sbatch --export=ALL,VARIANT=hist4,RESUME_FROM=runs/liteva_hex_hist4/latest.pt,MAX_STEPS=50000,OUTPUT_DIR=runs/liteva_hex_hist4_p2 \
+  slurm/train.sbatch
+
+# 3. Evaluate on SWEEP-Bench (1 GPU, loopback server auto-started & stopped)
+sbatch --export=ALL,CHECKPOINT=runs/liteva_hex_hist4/latest.pt,TASK=ConveyorHexSocket-v0,SPEED=0.25,NUM_EPISODES=20 \
+  slurm/eval.sbatch
+
+# Monitor / cancel jobs:
+squeue --me
+tail -f logs/liteva-train-<jobid>.out
+sacct -j <jobid>
+scancel <jobid>
+```
+
+For quick interactive debugging (max 4 h; always `exit` when done):
+
+```bash
+srun --qos=interactive --gres=gpu:1 --cpus-per-task=4 --mem=16G --time=02:00:00 --pty bash
+```
+
+---
+
+## 2. Get a Dataset (Non-Slurm / Standalone GPU Server)
 
 ### Option A: Fast Single-Task Smoke Dataset (2 minutes on 1 GPU)
 
-Collects 20 episodes each at 0.10, 0.25, 0.40 m/s and static for `ConveyorHexSocket-v0`:
+Collects 20 episodes each at 0.10, 0.25, 0.40 m/s and static for `ConveyorHexSocket-v0` into `datasets/hex_*`:
 
 ```bash
 MODE=collect CUDA_VISIBLE_DEVICES=0 bash scripts/download_dataset.sh
@@ -50,7 +98,7 @@ MODE=collect CUDA_VISIBLE_DEVICES=0 bash scripts/download_dataset.sh
 
 ### Option B: Official 80-Task SWEEP-Bench Dataset (Hugging Face)
 
-Downloads [`Damin3927/SWEEP-Bench`](https://huggingface.co/datasets/Damin3927/SWEEP-Bench) into `data/SWEEP-Bench`:
+Downloads [`Damin3927/SWEEP-Bench`](https://huggingface.co/datasets/Damin3927/SWEEP-Bench) into `datasets/SWEEP-Bench` (check `quota -s` first on HPC):
 
 ```bash
 MODE=hf bash scripts/download_dataset.sh
@@ -58,14 +106,14 @@ MODE=hf bash scripts/download_dataset.sh
 
 ---
 
-## 3. Train LiteVA
+## 3. Train LiteVA (Standalone GPU Server)
 
 ### Single-Task (`ConveyorHexSocket-v0`, 4-frame visual history)
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
 VARIANT=hist4 \
-DATA_ROOTS="data/hex_0.10 data/hex_0.25 data/hex_0.40 data/hex_static" \
+DATA_ROOTS="datasets/hex_0.10 datasets/hex_0.25 datasets/hex_0.40 datasets/hex_static" \
 OUTPUT_DIR="runs/liteva_hex_hist4" \
 MAX_STEPS=20000 \
 CHECKPOINT_EVERY=5000 \
@@ -77,7 +125,7 @@ bash scripts/train.sh
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
 VARIANT=hist4 \
-DATA_ROOTS="data/SWEEP-Bench" \
+DATA_ROOTS="datasets/SWEEP-Bench" \
 OUTPUT_DIR="runs/liteva_full_hist4_seed42" \
 MAX_STEPS=200000 \
 CHECKPOINT_EVERY=25000 \

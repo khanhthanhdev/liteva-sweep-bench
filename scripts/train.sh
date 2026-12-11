@@ -20,13 +20,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LITEVA_DIR="${LITEVA_DIR:-$ROOT_DIR/third_party/LiteVA}"
 VARIANT="${VARIANT:-hist4}" # baseline | hist4 | speed
-DATA_ROOTS="${DATA_ROOTS:-$ROOT_DIR/data/hex_0.10 $ROOT_DIR/data/hex_0.25 $ROOT_DIR/data/hex_0.40 $ROOT_DIR/data/hex_static}"
+DATA_ROOTS="${DATA_ROOTS:-$ROOT_DIR/datasets/hex_0.10 $ROOT_DIR/datasets/hex_0.25 $ROOT_DIR/datasets/hex_0.40 $ROOT_DIR/datasets/hex_static}"
 OUTPUT_DIR="${OUTPUT_DIR:-$ROOT_DIR/runs/liteva_${VARIANT}_seed${SEED:-42}}"
 WEIGHTS_PATH="${WEIGHTS_PATH:-$LITEVA_DIR/pretrain/convnext-v2-atto}"
 
 BATCH_SIZE="${BATCH_SIZE:-32}"
-NUM_WORKERS="${NUM_WORKERS:-8}"
+DEFAULT_WORKERS="${SLURM_CPUS_PER_TASK:-4}"
+NUM_WORKERS="${NUM_WORKERS:-$DEFAULT_WORKERS}"
 MAX_STEPS="${MAX_STEPS:-50000}"
+export PYTHONUNBUFFERED=1
 WARMUP_STEPS="${WARMUP_STEPS:-2000}"
 LR_WARMUP_STEPS="${LR_WARMUP_STEPS:-1000}"
 LR_SCHEDULE="${LR_SCHEDULE:-constant}"

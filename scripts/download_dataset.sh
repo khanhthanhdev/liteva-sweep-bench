@@ -12,8 +12,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SWEEP_BENCH_DIR="${SWEEP_BENCH_DIR:-$ROOT_DIR/third_party/SWEEP-Bench}"
 MODE="${MODE:-collect}"
-DATA_DIR="${DATA_DIR:-$ROOT_DIR/data}"
-CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+DATA_DIR="${DATA_DIR:-$ROOT_DIR/datasets}"
+export PYTHONUNBUFFERED=1
+if [ -z "${CUDA_VISIBLE_DEVICES:-}" ]; then
+    CUDA_VISIBLE_DEVICES=0
+fi
 
 mkdir -p "$DATA_DIR"
 

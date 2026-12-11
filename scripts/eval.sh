@@ -21,10 +21,14 @@ SWEEP_BENCH_DIR="${SWEEP_BENCH_DIR:-$ROOT_DIR/third_party/SWEEP-Bench}"
 CHECKPOINT="${CHECKPOINT:?Set CHECKPOINT=/path/to/checkpoint.pt or run_dir}"
 MODE="${MODE:-single}" # single | sweep
 HOST="${HOST:-127.0.0.1}"
-PORT="${PORT:-8000}"
+DEFAULT_PORT=$((8000 + (${SLURM_JOB_ID:-0} % 1000)))
+PORT="${PORT:-$DEFAULT_PORT}"
 PRECISION="${PRECISION:-bf16}"
-SERVER_GPU="${SERVER_GPU:-0}"
-EVAL_GPU="${EVAL_GPU:-0}"
+export PYTHONUNBUFFERED=1
+
+# Respect Slurm's CUDA_VISIBLE_DEVICES when running inside a Slurm job.
+SERVER_GPU="${SERVER_GPU:-${CUDA_VISIBLE_DEVICES:-0}}"
+EVAL_GPU="${EVAL_GPU:-${CUDA_VISIBLE_DEVICES:-0}}"
 
 TASK="${TASK:-ConveyorHexSocket-v0}"
 SPEED="${SPEED:-0.25}"

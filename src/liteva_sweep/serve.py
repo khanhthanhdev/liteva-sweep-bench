@@ -338,7 +338,7 @@ async def _serve(policy: LiteVACheckpointPolicy, host: str, port: int) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Serve a LiteVA checkpoint over SWEEP-Bench's WebSocket protocol.")
     parser.add_argument("--checkpoint", type=Path, required=True, help="Checkpoint file or run directory.")
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default loopback-only 127.0.0.1).")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--precision", default="bf16", choices=("none", "bf16", "fp16"))

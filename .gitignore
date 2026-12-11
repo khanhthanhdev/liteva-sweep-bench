@@ -6,6 +6,8 @@ __pycache__/
 .venv/
 runs/
 data/
+datasets/
+logs/
 third_party/
 *.pt
 *.log
