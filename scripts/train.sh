@@ -19,7 +19,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LITEVA_DIR="${LITEVA_DIR:-$ROOT_DIR/third_party/LiteVA}"
-VARIANT="${VARIANT:-hist4}" # baseline | hist4 | speed
+VARIANT="${VARIANT:-hist4}" # baseline | hist4 | speed | baseline_improved | hist4_improved | speed_improved
+MOT_VARIANT="${MOT_VARIANT:-}" # optional override: base | improved
 DATA_ROOTS="${DATA_ROOTS:-$ROOT_DIR/datasets/hex_0.10 $ROOT_DIR/datasets/hex_0.25 $ROOT_DIR/datasets/hex_0.40 $ROOT_DIR/datasets/hex_static}"
 OUTPUT_DIR="${OUTPUT_DIR:-$ROOT_DIR/runs/liteva_${VARIANT}_seed${SEED:-42}}"
 WEIGHTS_PATH="${WEIGHTS_PATH:-$LITEVA_DIR/pretrain/convnext-v2-atto}"
@@ -46,19 +47,35 @@ case "$VARIANT" in
         CONFIG="$ROOT_DIR/configs/liteva_sweep_baseline.yaml"
         EXTRA_ARGS=()
         ;;
+    baseline_improved)
+        CONFIG="$ROOT_DIR/configs/liteva_sweep_baseline_improved.yaml"
+        EXTRA_ARGS=()
+        ;;
     hist4)
         CONFIG="$ROOT_DIR/configs/liteva_sweep_hist4.yaml"
+        EXTRA_ARGS=(--exterior-history "-3,-2,-1")
+        ;;
+    hist4_improved)
+        CONFIG="$ROOT_DIR/configs/liteva_sweep_hist4_improved.yaml"
         EXTRA_ARGS=(--exterior-history "-3,-2,-1")
         ;;
     speed)
         CONFIG="$ROOT_DIR/configs/liteva_sweep_speed.yaml"
         EXTRA_ARGS=(--speed-conditioned)
         ;;
+    speed_improved)
+        CONFIG="$ROOT_DIR/configs/liteva_sweep_speed_improved.yaml"
+        EXTRA_ARGS=(--speed-conditioned)
+        ;;
     *)
-        echo "Unknown VARIANT=$VARIANT (expected: baseline, hist4, speed)" >&2
+        echo "Unknown VARIANT=$VARIANT (expected: baseline, hist4, speed, baseline_improved, hist4_improved, speed_improved)" >&2
         exit 1
         ;;
 esac
+
+if [ -n "$MOT_VARIANT" ]; then
+    EXTRA_ARGS+=(--mot-variant "$MOT_VARIANT")
+fi
 
 if [ "$RANDOM_CROP" = "1" ]; then
     EXTRA_ARGS+=(--random-crop)

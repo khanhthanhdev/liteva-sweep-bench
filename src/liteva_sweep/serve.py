@@ -20,11 +20,11 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict
 from va_model.config import PolicyConfig
 from va_model.data.task_registry import TaskRegistry
 from va_model.data.transforms import normalize_image_size, preprocess_rgb_fast
-from va_model.models.policy import VisionActionPolicy
 from va_model.training.checkpoint import CHECKPOINT_VERSION, resolve_checkpoint
 from va_model.types import PolicyBatch
 
 from .dataset import EXPECTED_SCHEMA
+from .models import ImprovedMoTExtras, build_policy
 from .normalizer import SweepNormalizer
 
 BELT_SPEED_FIELD = "belt_speed"
@@ -179,11 +179,19 @@ class LiteVACheckpointPolicy:
         if len(self.tasks.task_to_id) != self.config.num_tasks:
             raise ValueError("checkpoint task registry size does not match model.num_tasks")
 
+        self.mot_variant: str = str(self.metadata.get("mot_variant", "base"))
+        raw_extras = self.metadata.get("mot_extras")
+        self.mot_extras = ImprovedMoTExtras.from_mapping(raw_extras) if self.mot_variant == "improved" else None
         inference_config = replace(
             self.config,
             vision=replace(self.config.vision, pretrained=False, weights_path=None),
         )
-        self.policy = VisionActionPolicy(inference_config)
+        self.policy = build_policy(
+            inference_config,
+            mot_variant=self.mot_variant,
+            mot_extras=self.mot_extras,
+            exterior_history=self.exterior_history,
+        )
         self.policy.load_state_dict(payload["model"], strict=True)
         self.policy.to(self.device).eval().requires_grad_(False)
 
@@ -322,10 +330,11 @@ async def _serve(policy: LiteVACheckpointPolicy, host: str, port: int) -> None:
         max_size=None,
     ) as server:
         logging.info(
-            "LiteVA server listening on ws://%s:%d | step=%d | schema=%s | exterior_history=%s | "
-            "state_history=%d | speed_conditioned=%s",
+            "LiteVA server listening on ws://%s:%d | mot_variant=%s | step=%d | schema=%s | "
+            "exterior_history=%s | state_history=%d | speed_conditioned=%s",
             host,
             port,
+            policy.mot_variant,
             policy.global_step,
             policy.bench_schema,
             policy.exterior_history,

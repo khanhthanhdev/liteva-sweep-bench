@@ -10,15 +10,16 @@ from pathlib import Path
 
 import numpy as np
 import torch
+import yaml
 from torch.utils.data import DataLoader
 from va_model.config import PolicyConfig
 from va_model.data.lerobot import collate_policy_batches
 from va_model.data.task_registry import TaskRegistry
 from va_model.data.transforms import parse_image_size
-from va_model.models.policy import VisionActionPolicy
 from va_model.training.trainer import PolicyTrainer
 
 from .dataset import EXPECTED_SCHEMA, SweepBenchDataset, compute_dataset_norm_stats, scan_sweep_roots
+from .models import ImprovedMoTExtras, build_policy
 from .normalizer import DEFAULT_SPEED_NORM, SweepNormalizer
 
 
@@ -93,6 +94,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--compile-mot", action="store_true")
     parser.add_argument("--fused-optimizer", action="store_true")
     parser.add_argument("--resume", type=Path, default=None, help="Optional checkpoint to resume training from.")
+    parser.add_argument(
+        "--mot-variant",
+        default=None,
+        choices=("base", "improved"),
+        help="Override Prefix-MoT variant ('base' or 'improved'; defaults to YAML mot_variant or 'base').",
+    )
+    parser.add_argument("--no-rmsnorm", action="store_true", help="Ablation: disable RMSNorm in improved MoT.")
+    parser.add_argument("--no-qk-norm", action="store_true", help="Ablation: disable QK-Norm in improved MoT.")
+    parser.add_argument("--no-swiglu", action="store_true", help="Ablation: disable SwiGLU in improved MoT.")
+    parser.add_argument("--no-time-rope", action="store_true", help="Ablation: disable Time RoPE in improved MoT.")
+    parser.add_argument(
+        "--no-state-adaln", action="store_true", help="Ablation: disable state-fused adaLN-Zero in improved MoT."
+    )
     return parser
 
 
@@ -103,7 +117,20 @@ def main(argv: list[str] | None = None) -> None:
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    config = PolicyConfig.from_yaml(args.config)
+    raw_yaml = yaml.safe_load(args.config.read_text(encoding="utf-8")) or {}
+    mot_variant = args.mot_variant or str(raw_yaml.get("mot_variant", "base"))
+    mot_extras = ImprovedMoTExtras.from_mapping(raw_yaml.get("mot_extras"))
+    if mot_variant == "improved":
+        mot_extras = replace(
+            mot_extras,
+            use_rmsnorm=mot_extras.use_rmsnorm and not args.no_rmsnorm,
+            use_qk_norm=mot_extras.use_qk_norm and not args.no_qk_norm,
+            use_swiglu=mot_extras.use_swiglu and not args.no_swiglu,
+            use_time_rope=mot_extras.use_time_rope and not args.no_time_rope,
+            fuse_state_in_adaln=mot_extras.fuse_state_in_adaln and not args.no_state_adaln,
+        )
+
+    config = PolicyConfig.from_mapping(raw_yaml)
     vision_cfg = config.vision
     if args.no_pretrained:
         vision_cfg = replace(vision_cfg, pretrained=False, weights_path=None)
@@ -177,11 +204,16 @@ def main(argv: list[str] | None = None) -> None:
         persistent_workers=args.num_workers > 0,
     )
 
-    policy = VisionActionPolicy(config)
+    policy = build_policy(
+        config,
+        mot_variant=mot_variant,
+        mot_extras=mot_extras if mot_variant == "improved" else None,
+        exterior_history=dataset.exterior_history,
+    )
     counts = policy.parameter_counts()
     print(
-        f"[liteva-sweep] VisionActionPolicy: {counts['total'] / 1e6:.2f}M total params "
-        f"({counts['trainable'] / 1e6:.2f}M trainable) | "
+        f"[liteva-sweep] {type(policy).__name__} (mot_variant={mot_variant}): "
+        f"{counts['total'] / 1e6:.2f}M total params ({counts['trainable'] / 1e6:.2f}M trainable) | "
         f"episodes={len(episodes)}, frames={len(dataset)}, tasks={num_tasks}, "
         f"n_vision_history={config.n_vision_history}, exterior_history={list(dataset.exterior_history)}, "
         f"n_history={config.n_history}, speed_conditioned={args.speed_conditioned}"
@@ -189,6 +221,8 @@ def main(argv: list[str] | None = None) -> None:
 
     metadata = {
         "bench_schema": EXPECTED_SCHEMA,
+        "mot_variant": mot_variant,
+        "mot_extras": mot_extras.to_dict() if mot_variant == "improved" else None,
         "image_size": list(image_size),
         "normalization": {
             "mode": args.norm_mode,

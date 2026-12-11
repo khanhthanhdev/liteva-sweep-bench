@@ -12,10 +12,24 @@ End-to-end training, serving, and closed-loop evaluation of **[LiteVA](https://g
   - `liteva-sweep-serve`: WebSocket policy server speaking SWEEP-Bench's `msgpack` protocol.
 - **Idempotent SWEEP-Bench Client Patch (`scripts/patch_sweep_bench.py`)**
   - Installs `sweep_bench/policies/liteva.py` (`LiteVAPolicy`, subclassing `OpenPiDroidPolicy` with per-step `state_history` tracking) and registers `--policy liteva` in `sweep_bench/evaluation.py` and `scripts/eval.py`.
-- **Three Ready-to-Run Config Presets (`configs/`)**
-  - `liteva_sweep_baseline.yaml`: single-frame RGB (`n_vision_history=1`), 5-frame state history, 8-D state/action.
-  - `liteva_sweep_hist4.yaml` **(recommended)**: 4-frame exterior visual history (`exterior_history: [-3, -2, -1]`) so the visual encoder + Prefix-MoT can perceive conveyor belt speed.
-  - `liteva_sweep_speed.yaml`: 9-D state with explicit normalized `belt_speed` (`--speed-conditioned` / `--speed-token`).
+- **Three Ready-to-Run Config Presets (`configs/`) — Base & Improved Prefix-MoT**
+  - `liteva_sweep_baseline.yaml` / `liteva_sweep_baseline_improved.yaml`: single-frame RGB (`n_vision_history=1`), 5-frame state history, 8-D state/action.
+  - `liteva_sweep_hist4.yaml` / `liteva_sweep_hist4_improved.yaml` **(recommended)**: 4-frame exterior visual history (`exterior_history: [-3, -2, -1]`) so the visual encoder + Prefix-MoT can perceive conveyor belt speed.
+  - `liteva_sweep_speed.yaml` / `liteva_sweep_speed_improved.yaml`: 9-D state with explicit normalized `belt_speed` (`--speed-conditioned` / `--speed-token`).
+
+## Base vs. Improved Prefix-MoT (`feat/improved-prefix-mot`)
+
+`ImprovedPrefixMoT` ([`src/liteva_sweep/models/improved_mot.py`](src/liteva_sweep/models/improved_mot.py)) is a drop-in, **parameter-matched (<1% param diff)** upgrade over vanilla LiteVA's `PrefixMoT`:
+
+| Component | Base LiteVA (`PrefixMoT`) | Improved Prefix-MoT (`ImprovedPrefixMoT`) |
+|---|---|---|
+| Normalization | `LayerNorm` | **RMSNorm** (FP32 variance reduction) |
+| Attention Stability | Unnormalized Q·K | **Per-head QK-Norm** before SDPA |
+| Feedforward | 2-layer `GELU` (`768`) | **SwiGLU** (`512`, exact same param count) |
+| Temporal Position | Learned additive before layer 0 only | **Time-Aligned Partial RoPE** (half dims unrotated for visual/spatial alignment, half rotated by physical timestep `-3..-1, 0, +1..+H`) |
+| State Conditioning | 2 cached state tokens only | Cached state tokens **+ zero-init State-Fused adaLN-Zero** |
+
+Every upgrade can be ablated individually via CLI flags (`--no-rmsnorm`, `--no-qk-norm`, `--no-swiglu`, `--no-time-rope`, `--no-state-adaln`) or YAML `mot_extras`. Checkpoints store `mot_variant` in metadata, so `liteva-sweep-serve` automatically loads whichever architecture was trained.
 
 ---
 
@@ -70,6 +84,14 @@ sbatch --export=ALL,VARIANT=hist4,RESUME_FROM=runs/liteva_hex_hist4/latest.pt,MA
 # 3. Evaluate on SWEEP-Bench (1 GPU, loopback server auto-started & stopped)
 sbatch --export=ALL,CHECKPOINT=runs/liteva_hex_hist4/latest.pt,TASK=ConveyorHexSocket-v0,SPEED=0.25,NUM_EPISODES=20 \
   slurm/eval.sbatch
+
+# --- OR: Head-to-Head Base vs. Improved Prefix-MoT Comparison ---
+# Trains BOTH base (task 0) and improved (task 1) in parallel (2 GPUs total, within cluster limit):
+sbatch --export=ALL,BASE_PRESET=hist4,MAX_STEPS=20000,SEED=42 slurm/train_compare.sbatch
+
+# Evaluates BOTH checkpoints on identical SWEEP-Bench episodes and writes comparison.md:
+sbatch --export=ALL,BASE_CKPT=runs/compare_hist4_seed42_base/latest.pt,IMPROVED_CKPT=runs/compare_hist4_seed42_improved/latest.pt \
+  slurm/eval_compare.sbatch
 
 # Monitor / cancel jobs:
 squeue --me

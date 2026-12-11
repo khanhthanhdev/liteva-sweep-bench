@@ -1,0 +1,49 @@
+# Improved Prefix-MoT LiteVA baseline (single-frame RGB, 2 views, 8-D state/action).
+mot_variant: improved
+mot_extras:
+  use_rmsnorm: true
+  use_qk_norm: true
+  use_swiglu: true
+  use_time_rope: true
+  rope_base: 100.0
+  fuse_state_in_adaln: true
+
+model:
+  d_model: 192
+  num_tasks: 1
+  task_tokens: 1
+  prior_use_task_id: true
+  context_use_task_id: true
+  state_dim: 8
+  state_tokens: 2
+  n_history: 5
+  n_vision_history: 1
+  state_history_routing: prior_only
+  action_dim: 8
+  action_horizon: 16
+  action_prefix: 0
+  vision:
+    backbone: convnext_v2_atto
+    num_views: 2
+    tokens_per_view: 49
+    pretrained: true
+    weights_path: third_party/LiteVA/pretrain/convnext-v2-atto
+    freeze_backbone: false
+    dropout: 0.1
+  mot:
+    num_layers: 5
+    num_heads: 6
+    dim_feedforward: 768
+    dropout: 0.1
+    state_mode: action_shared
+    time_conditioning: adaln_zero
+  flow:
+    num_inference_steps: 10
+    time_beta_alpha: 1.5
+    time_beta_beta: 1.0
+    time_min: 0.001
+    loss: l1
+  source_prior:
+    mode: mean
+    hidden_dim: 256
+    align_loss_weight: 0.1
