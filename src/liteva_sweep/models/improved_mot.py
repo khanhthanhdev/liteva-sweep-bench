@@ -99,28 +99,34 @@ class _SwiGLU(nn.Module):
         return self.down(self.dropout(F.silu(gate) * up))
 
 
-def _apply_partial_rope(x: Tensor, positions: Tensor, rope_base: float) -> Tensor:
-    """Apply 1D rotary embeddings to the second half of `head_dim` on `[B, H, L, Dh]`.
+def _rope_cos_sin(
+    positions: Tensor,
+    head_dim: int,
+    rope_base: float,
+    device: torch.device,
+) -> tuple[Tensor, Tensor] | None:
+    """Precompute `(cos, sin)` `[1, 1, L, rot_dim // 2]` once per MoT stage."""
 
-    Keeping the first half unrotated preserves pure content/spatial alignment across
-    modalities while the rotated half encodes exact relative physical timesteps.
-    """
-
-    head_dim = x.shape[-1]
-    rot_dim = (head_dim // 2) & ~1  # largest even <= head_dim // 2
+    rot_dim = (head_dim // 2) & ~1
     if rot_dim < 2:
-        return x
-    keep_dim = head_dim - rot_dim
-    x_pass, x_rot = x[..., :keep_dim], x[..., keep_dim:]
-
-    half = rot_dim // 2
+        return None
     inv_freq = 1.0 / (
-        rope_base ** (torch.arange(0, rot_dim, 2, device=x.device, dtype=torch.float32) / float(rot_dim))
+        rope_base ** (torch.arange(0, rot_dim, 2, device=device, dtype=torch.float32) / float(rot_dim))
     )
-    angles = positions.to(device=x.device, dtype=torch.float32)[:, None] * inv_freq[None, :]
-    cos = angles.cos()[None, None, :, :]
-    sin = angles.sin()[None, None, :, :]
+    angles = positions.to(device=device, dtype=torch.float32)[:, None] * inv_freq[None, :]
+    return angles.cos()[None, None, :, :], angles.sin()[None, None, :, :]
 
+
+def _apply_partial_rope(x: Tensor, rope_cs: tuple[Tensor, Tensor] | None) -> Tensor:
+    """Apply precomputed 1D rotary embeddings to the second half of `head_dim` on `[B, H, L, Dh]`."""
+
+    if rope_cs is None:
+        return x
+    cos, sin = rope_cs
+    half = cos.shape[-1]
+    rot_dim = 2 * half
+    keep_dim = x.shape[-1] - rot_dim
+    x_pass, x_rot = x[..., :keep_dim], x[..., keep_dim:]
     x_rot_f = x_rot.float()
     x1, x2 = x_rot_f[..., :half], x_rot_f[..., half:]
     rotated = torch.cat((x1 * cos - x2 * sin, x1 * sin + x2 * cos), dim=-1).to(x.dtype)
@@ -155,11 +161,11 @@ class _ImprovedExpertKV(nn.Module):
         batch_size, length, _ = tokens.shape
         return tokens.reshape(batch_size, length, self.num_heads, self.head_dim).transpose(1, 2)
 
-    def _post_k(self, key: Tensor, positions: Tensor | None) -> Tensor:
+    def _post_k(self, key: Tensor, rope_cs: tuple[Tensor, Tensor] | None) -> Tensor:
         if self.k_norm is not None:
             key = self.k_norm(key)
-        if self.extras.use_time_rope and positions is not None:
-            key = _apply_partial_rope(key, positions, self.extras.rope_base)
+        if self.extras.use_time_rope and rope_cs is not None:
+            key = _apply_partial_rope(key, rope_cs)
         return key
 
     def project_kv(
@@ -167,11 +173,11 @@ class _ImprovedExpertKV(nn.Module):
         tokens: Tensor,
         *,
         normalized: bool = False,
-        positions: Tensor | None = None,
+        rope_cs: tuple[Tensor, Tensor] | None = None,
     ) -> tuple[Tensor, Tensor]:
         normalized_tokens = tokens if normalized else self.attention_norm(tokens)
         key, value = self.kv(normalized_tokens).chunk(2, dim=-1)
-        return self._post_k(self._split_heads(key), positions), self._split_heads(value)
+        return self._post_k(self._split_heads(key), rope_cs), self._split_heads(value)
 
 
 class _ImprovedExpertLayer(_ImprovedExpertKV):
@@ -208,7 +214,7 @@ class _ImprovedExpertLayer(_ImprovedExpertKV):
         tokens: Tensor,
         *,
         normalized: bool = False,
-        positions: Tensor | None = None,
+        rope_cs: tuple[Tensor, Tensor] | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         normalized_tokens = tokens if normalized else self.attention_norm(tokens)
         query, key, value = self.qkv(normalized_tokens).chunk(3, dim=-1)
@@ -219,9 +225,9 @@ class _ImprovedExpertLayer(_ImprovedExpertKV):
             q = self.q_norm(q)
         if self.k_norm is not None:
             k = self.k_norm(k)
-        if self.extras.use_time_rope and positions is not None:
-            q = _apply_partial_rope(q, positions, self.extras.rope_base)
-            k = _apply_partial_rope(k, positions, self.extras.rope_base)
+        if self.extras.use_time_rope and rope_cs is not None:
+            q = _apply_partial_rope(q, rope_cs)
+            k = _apply_partial_rope(k, rope_cs)
         return q, k, v
 
     def project_kv(
@@ -229,13 +235,13 @@ class _ImprovedExpertLayer(_ImprovedExpertKV):
         tokens: Tensor,
         *,
         normalized: bool = False,
-        positions: Tensor | None = None,
+        rope_cs: tuple[Tensor, Tensor] | None = None,
     ) -> tuple[Tensor, Tensor]:
         normalized_tokens = tokens if normalized else self.attention_norm(tokens)
         key, value = F.linear(
             normalized_tokens, self.qkv.weight[self.d_model :], self.qkv.bias[self.d_model :]
         ).chunk(2, dim=-1)
-        return self._post_k(self._split_heads(key), positions), self._split_heads(value)
+        return self._post_k(self._split_heads(key), rope_cs), self._split_heads(value)
 
     def forward(
         self,
@@ -245,7 +251,7 @@ class _ImprovedExpertLayer(_ImprovedExpertKV):
         prefix_keys: tuple[Tensor, ...] = (),
         prefix_values: tuple[Tensor, ...] = (),
         time_condition: Tensor | None = None,
-        positions: Tensor | None = None,
+        rope_cs: tuple[Tensor, Tensor] | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         attention_input = self.attention_norm(tokens)
         modulation = None
@@ -254,7 +260,7 @@ class _ImprovedExpertLayer(_ImprovedExpertKV):
             modulation = self.modulation(time_condition).unsqueeze(1).chunk(6, dim=-1)
             scale_attn, shift_attn = modulation[:2]
             attention_input = (1 + scale_attn) * attention_input + shift_attn
-        queries, own_keys, own_values = self.project_qkv(attention_input, normalized=True, positions=positions)
+        queries, own_keys, own_values = self.project_qkv(attention_input, normalized=True, rope_cs=rope_cs)
         keys, values = own_keys, own_values
         if prefix_keys:
             keys = torch.cat((*prefix_keys, own_keys), dim=2)
@@ -303,6 +309,7 @@ class ImprovedPrefixMoT(nn.Module):
     ) -> None:
         super().__init__()
         self.d_model = int(d_model)
+        self.head_dim = self.d_model // config.num_heads
         self.state_mode = config.state_mode
         self.time_conditioning = config.time_conditioning
         self.extras = extras or ImprovedMoTExtras()
@@ -358,15 +365,20 @@ class ImprovedPrefixMoT(nn.Module):
             raise ValueError("each sample must contain at least one valid context token")
         if positions is None and self.extras.use_time_rope:
             positions = torch.zeros(tokens.shape[1], device=tokens.device, dtype=torch.float32)
+        rope_cs = (
+            _rope_cos_sin(positions, self.head_dim, self.extras.rope_base, tokens.device)
+            if (self.extras.use_time_rope and positions is not None)
+            else None
+        )
 
         hidden = tokens.masked_fill(padding_mask.unsqueeze(-1), 0.0)
         caches = []
         attention_mask = ~padding_mask[:, None, None, :]
         for index, layer in enumerate(self.context_layers):
             if isinstance(layer, _ImprovedExpertLayer) and index < len(self.context_layers) - 1:
-                hidden, keys, values = layer(hidden, attention_mask, padding_mask, positions=positions)
+                hidden, keys, values = layer(hidden, attention_mask, padding_mask, rope_cs=rope_cs)
             else:
-                keys, values = layer.project_kv(hidden, positions=positions)
+                keys, values = layer.project_kv(hidden, rope_cs=rope_cs)
             caches.append(MoTLayerCache(keys=keys, values=values))
         return MoTContextCache(layers=tuple(caches), padding_mask=padding_mask)
 
@@ -386,6 +398,11 @@ class ImprovedPrefixMoT(nn.Module):
             raise ValueError("context cache has an incompatible number of layers")
         if positions is None and self.extras.use_time_rope:
             positions = torch.zeros(tokens.shape[1], device=tokens.device, dtype=torch.float32)
+        rope_cs = (
+            _rope_cos_sin(positions, self.head_dim, self.extras.rope_base, tokens.device)
+            if (self.extras.use_time_rope and positions is not None)
+            else None
+        )
 
         state_padding = torch.zeros(tokens.shape[:2], dtype=torch.bool, device=tokens.device)
         key_padding = torch.cat((context.padding_mask, state_padding), dim=1)
@@ -402,10 +419,10 @@ class ImprovedPrefixMoT(nn.Module):
                     state_padding,
                     (cached.keys,),
                     (cached.values,),
-                    positions=positions,
+                    rope_cs=rope_cs,
                 )
             else:
-                state_keys, state_values = layer.project_kv(hidden, positions=positions)
+                state_keys, state_values = layer.project_kv(hidden, rope_cs=rope_cs)
             caches.append(MoTLayerCache(keys=state_keys, values=state_values))
         summary = hidden.mean(dim=1) if self.state_adaln_proj is not None else None
         return ImprovedMoTStateCache(layers=tuple(caches), padding_mask=state_padding, summary=summary)
@@ -459,6 +476,11 @@ class ImprovedPrefixMoT(nn.Module):
         if positions is None and self.extras.use_time_rope:
             # Future action chunk steps sit at physical offsets +1, +2, ..., +H relative to current obs (t=0).
             positions = torch.arange(1, tokens.shape[1] + 1, device=tokens.device, dtype=torch.float32)
+        rope_cs = (
+            _rope_cos_sin(positions, self.head_dim, self.extras.rope_base, tokens.device)
+            if (self.extras.use_time_rope and positions is not None)
+            else None
+        )
 
         hidden = tokens.masked_fill(padding_mask.unsqueeze(-1), 0.0)
         if state is None:
@@ -479,7 +501,7 @@ class ImprovedPrefixMoT(nn.Module):
                 keys,
                 values,
                 effective_time_cond,
-                positions=positions,
+                rope_cs=rope_cs,
             )
         return self.action_output_norm(hidden).masked_fill(padding_mask.unsqueeze(-1), 0.0)
 

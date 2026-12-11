@@ -13,7 +13,7 @@
 #   mkdir -p logs
 #   sbatch slurm/train.sbatch
 #   sbatch --export=ALL,VARIANT=hist4,MAX_STEPS=50000,OUTPUT_DIR=runs/liteva_hex_hist4 slurm/train.sbatch
-#   sbatch --export=ALL,RESUME_FROM=runs/liteva_hex_hist4/latest.pt,MAX_STEPS=100000 slurm/train.sbatch
+#   sbatch --export=ALL,RESUME_FROM=runs/liteva_hex_hist4,MAX_STEPS=100000 slurm/train.sbatch
 set -euo pipefail
 
 mkdir -p logs

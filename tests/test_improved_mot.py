@@ -11,7 +11,7 @@ import pytest
 import torch
 from va_model.config import PolicyConfig
 from va_model.data.lerobot import collate_policy_batches
-from va_model.training.checkpoint import save_checkpoint
+from va_model.training.checkpoint import save_checkpoint, update_latest_checkpoint
 
 from liteva_sweep.dataset import EXPECTED_SCHEMA, SweepBenchDataset, compute_dataset_norm_stats, scan_sweep_roots
 from liteva_sweep.models import ImprovedMoTExtras, ImprovedPrefixMoT, ImprovedVisionActionPolicy, build_policy
@@ -175,3 +175,58 @@ def test_compare_eval_script(tmp_path: Path):
     assert "65.0%" in table
     assert "+25.0 pp" in table
     assert "+17.5 pp" in table
+
+
+def test_multitask_unseen_prompt_fallback_and_dir_resolution(tmp_path: Path):
+    """Multi-task serve should resolve run dirs via latest.json and map unseen object prompts cleanly."""
+    cfg = _tiny_policy_config(n_vision_history=1, state_dim=8)
+    raw = cfg.to_dict()
+    raw["num_tasks"] = 2
+    cfg2 = PolicyConfig.from_mapping(raw)
+    policy = build_policy(cfg2, mot_variant="improved")
+
+    task_to_id = {
+        "pick up the red mug from the conveyor belt": 0,
+        "press the blue button on the conveyor belt": 1,
+    }
+    stats = {
+        "state_dim": 8,
+        "action_dim": 8,
+        "num_frames": 10,
+        "norm_stats": {
+            "state": {"q01": [-1.0] * 8, "q99": [1.0] * 8},
+            "action": {"q01": [-1.0] * 8, "q99": [1.0] * 8},
+        },
+    }
+    run_dir = tmp_path / "run_multitask"
+    ckpt = run_dir / "step_00000005.pt"
+    opt = torch.optim.AdamW(policy.parameters(), lr=1e-4)
+    save_checkpoint(
+        ckpt,
+        model=policy,
+        optimizer=opt,
+        scheduler=torch.optim.lr_scheduler.LambdaLR(opt, lambda _: 1.0),
+        scaler=torch.amp.GradScaler("cuda", enabled=False),
+        global_step=5,
+        model_config=cfg2.to_dict(),
+        metadata={
+            "bench_schema": EXPECTED_SCHEMA,
+            "mot_variant": "improved",
+            "mot_extras": ImprovedMoTExtras().to_dict(),
+            "image_size": [64, 64],
+            "normalization": {"mode": "bounds_99", "artifact": stats},
+            "task_registry": {"task_to_id": task_to_id},
+            "exterior_history": [],
+            "state_history_len": cfg2.n_history,
+            "speed_norm": None,
+        },
+    )
+    update_latest_checkpoint(run_dir, ckpt)
+
+    # Load by passing run_dir (resolved via latest.json)
+    served = LiteVACheckpointPolicy(run_dir, device="cpu", precision="none")
+    assert served.global_step == 5
+    assert served._resolve_task_id("press the blue button on the conveyor belt") == 1
+    # Unseen object name in the pick-up template maps to task 0 instead of crashing
+    assert served._resolve_task_id("pick up the green stapler from the conveyor belt") == 0
+    assert served._resolve_task_id("press the red button on the conveyor belt") == 1

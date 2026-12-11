@@ -77,12 +77,12 @@ sbatch slurm/collect_hex.sbatch
 sbatch --export=ALL,VARIANT=hist4,MAX_STEPS=20000,CHECKPOINT_EVERY=5000,OUTPUT_DIR=runs/liteva_hex_hist4 \
   slurm/train.sbatch
 
-# (To resume a >24h run cleanly across Slurm jobs:)
-sbatch --export=ALL,VARIANT=hist4,RESUME_FROM=runs/liteva_hex_hist4/latest.pt,MAX_STEPS=50000,OUTPUT_DIR=runs/liteva_hex_hist4_p2 \
+# (To resume a >24h run cleanly across Slurm jobs — pass run dir or step_*.pt:)
+sbatch --export=ALL,VARIANT=hist4,RESUME_FROM=runs/liteva_hex_hist4,MAX_STEPS=50000,OUTPUT_DIR=runs/liteva_hex_hist4_p2 \
   slurm/train.sbatch
 
 # 3. Evaluate on SWEEP-Bench (1 GPU, loopback server auto-started & stopped)
-sbatch --export=ALL,CHECKPOINT=runs/liteva_hex_hist4/latest.pt,TASK=ConveyorHexSocket-v0,SPEED=0.25,NUM_EPISODES=20 \
+sbatch --export=ALL,CHECKPOINT=runs/liteva_hex_hist4,TASK=ConveyorHexSocket-v0,SPEED=0.25,NUM_EPISODES=20 \
   slurm/eval.sbatch
 
 # --- OR: Head-to-Head Base vs. Improved Prefix-MoT Comparison ---
@@ -90,7 +90,7 @@ sbatch --export=ALL,CHECKPOINT=runs/liteva_hex_hist4/latest.pt,TASK=ConveyorHexS
 sbatch --export=ALL,BASE_PRESET=hist4,MAX_STEPS=20000,SEED=42 slurm/train_compare.sbatch
 
 # Evaluates BOTH checkpoints on identical SWEEP-Bench episodes and writes comparison.md:
-sbatch --export=ALL,BASE_CKPT=runs/compare_hist4_seed42_base/latest.pt,IMPROVED_CKPT=runs/compare_hist4_seed42_improved/latest.pt \
+sbatch --export=ALL,BASE_CKPT=runs/compare_hist4_seed42_base,IMPROVED_CKPT=runs/compare_hist4_seed42_improved \
   slurm/eval_compare.sbatch
 
 # Monitor / cancel jobs:
@@ -176,7 +176,7 @@ Monitor training with TensorBoard:
 ### Single Task at One Speed
 
 ```bash
-CHECKPOINT=runs/liteva_hex_hist4/latest.pt \
+CHECKPOINT=runs/liteva_hex_hist4 \
 TASK=ConveyorHexSocket-v0 \
 SPEED=0.25 \
 NUM_EPISODES=20 \
@@ -188,13 +188,15 @@ bash scripts/eval.sh
 
 ```bash
 MODE=sweep \
-CHECKPOINT=runs/liteva_hex_hist4/latest.pt \
+CHECKPOINT=runs/liteva_hex_hist4 \
 FAMILIES="ConveyorHexSocket-v0 StaticHexSocket-v0" \
 SPEEDS="0.10,0.20,0.25,0.30,0.40" \
 NUM_EPISODES=20 \
 OUT_DIR=runs/eval_hex_hist4 \
 bash scripts/eval.sh
 ```
+
+> **Platform & background matching:** `eval.sh` defaults to `PLATFORM_STYLE=box BACKGROUND_POOL=none` to match `collect_hex.sbatch` without needing the 20 GB room/table asset download. For full-asset evaluation, set `PLATFORM_STYLE=table BACKGROUND_POOL=passing`.
 
 > **Full 80-task × 13-speed sweep:** omit `FAMILIES` and `SPEEDS` to default to all 80 SWEEP-Bench tasks and all 13 speeds (`0.10..0.40` in steps of `0.025`).
 > **Speed-conditioned checkpoints (`VARIANT=speed`):** add `SPEED_TOKEN=1` to `scripts/eval.sh`.

@@ -10,16 +10,16 @@
 # Evaluate Base LiteVA vs Improved Prefix-MoT LiteVA on identical SWEEP-Bench episodes
 # and print a side-by-side comparison table.
 #
-# Usage:
-#   sbatch --export=ALL,BASE_CKPT=runs/compare_hist4_seed42_base/latest.pt,IMPROVED_CKPT=runs/compare_hist4_seed42_improved/latest.pt slurm/eval_compare.sbatch
+# Usage (pass run directories, which resolve via latest.json, or explicit step_*.pt files):
+#   sbatch --export=ALL,BASE_CKPT=runs/compare_hist4_seed42_base,IMPROVED_CKPT=runs/compare_hist4_seed42_improved slurm/eval_compare.sbatch
 set -euo pipefail
 
 mkdir -p logs
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 export PYTHONUNBUFFERED=1
 
-BASE_CKPT="${BASE_CKPT:?Pass BASE_CKPT=runs/.../latest.pt}"
-IMPROVED_CKPT="${IMPROVED_CKPT:?Pass IMPROVED_CKPT=runs/.../latest.pt}"
+BASE_CKPT="${BASE_CKPT:?Pass BASE_CKPT=runs/... (run dir or step_*.pt)}"
+IMPROVED_CKPT="${IMPROVED_CKPT:?Pass IMPROVED_CKPT=runs/... (run dir or step_*.pt)}"
 OUT_ROOT="${OUT_ROOT:-runs/eval_compare_${SLURM_JOB_ID:-local}}"
 FAMILIES="${FAMILIES:-ConveyorHexSocket-v0 StaticHexSocket-v0}"
 SPEEDS="${SPEEDS:-0.10,0.20,0.25,0.30,0.40}"

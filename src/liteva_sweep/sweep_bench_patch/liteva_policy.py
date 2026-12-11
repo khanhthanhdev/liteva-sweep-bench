@@ -36,6 +36,7 @@ class LiteVAPolicy(OpenPiDroidPolicy):
         super().reset(env_idx)
         with self._lock:
             self._state_episode.clear()
+            self._state_stacks.clear()
 
     def _extract_state(self, obs: Obs) -> np.ndarray:
         agent = cast("_AgentData", obs["agent"])

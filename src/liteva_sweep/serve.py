@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import difflib
 import functools
 import logging
 import traceback
@@ -200,16 +201,27 @@ class LiteVACheckpointPolicy:
         self.num_steps = num_steps or self.config.flow.num_inference_steps
         self.seed = int(seed)
         self.generator = torch.Generator(device=self.device).manual_seed(self.seed)
+        self._warned_prompts: set[str] = set()
 
     def _resolve_task_id(self, prompt: str) -> int:
         if prompt in self.tasks.task_to_id:
             return self.tasks.task_to_id[prompt]
         if self.config.num_tasks == 1:
             return 0
-        raise ValueError(
-            f"unknown task prompt {prompt!r}; checkpoint knows {len(self.tasks.task_to_id)} tasks "
-            f"(e.g. {list(self.tasks.task_to_id)[:3]})"
-        )
+        # Multi-task SWEEP-Bench tasks with randomized objects (e.g., GSO/YCB) can emit an
+        # unseen object name in the same prompt template. Match the closest known prompt
+        # instead of aborting evaluation.
+        known = list(self.tasks.task_to_id)
+        best = max(known, key=lambda cand: difflib.SequenceMatcher(None, prompt.lower(), cand.lower()).ratio())
+        if prompt not in self._warned_prompts:
+            self._warned_prompts.add(prompt)
+            logging.warning(
+                "Unseen eval prompt %r mapped to nearest training prompt %r (task_id=%d)",
+                prompt,
+                best,
+                self.tasks.task_to_id[best],
+            )
+        return self.tasks.task_to_id[best]
 
     def _preprocess_frame(self, rgb: np.ndarray) -> np.ndarray:
         return preprocess_rgb_fast(

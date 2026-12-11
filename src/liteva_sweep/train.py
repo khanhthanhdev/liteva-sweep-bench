@@ -16,6 +16,7 @@ from va_model.config import PolicyConfig
 from va_model.data.lerobot import collate_policy_batches
 from va_model.data.task_registry import TaskRegistry
 from va_model.data.transforms import parse_image_size
+from va_model.training.checkpoint import resolve_checkpoint
 from va_model.training.trainer import PolicyTrainer
 
 from .dataset import EXPECTED_SCHEMA, SweepBenchDataset, compute_dataset_norm_stats, scan_sweep_roots
@@ -117,26 +118,39 @@ def main(argv: list[str] | None = None) -> None:
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    raw_yaml = yaml.safe_load(args.config.read_text(encoding="utf-8")) or {}
-    mot_variant = args.mot_variant or str(raw_yaml.get("mot_variant", "base"))
-    mot_extras = ImprovedMoTExtras.from_mapping(raw_yaml.get("mot_extras"))
-    if mot_variant == "improved":
-        mot_extras = replace(
-            mot_extras,
-            use_rmsnorm=mot_extras.use_rmsnorm and not args.no_rmsnorm,
-            use_qk_norm=mot_extras.use_qk_norm and not args.no_qk_norm,
-            use_swiglu=mot_extras.use_swiglu and not args.no_swiglu,
-            use_time_rope=mot_extras.use_time_rope and not args.no_time_rope,
-            fuse_state_in_adaln=mot_extras.fuse_state_in_adaln and not args.no_state_adaln,
+    resume_payload: dict | None = None
+    if args.resume is not None:
+        resolved_resume = resolve_checkpoint(args.resume)
+        resume_payload = torch.load(resolved_resume, map_location="cpu", weights_only=False)
+        resume_meta = resume_payload.get("metadata", {})
+        mot_variant = args.mot_variant or str(resume_meta.get("mot_variant", "base"))
+        mot_extras = ImprovedMoTExtras.from_mapping(resume_meta.get("mot_extras"))
+        config = PolicyConfig.from_mapping(resume_payload["model_config"])
+        print(
+            f"[liteva-sweep] Resuming from {resolved_resume} (step={resume_payload['global_step']}, "
+            f"mot_variant={mot_variant})"
         )
+    else:
+        raw_yaml = yaml.safe_load(args.config.read_text(encoding="utf-8")) or {}
+        mot_variant = args.mot_variant or str(raw_yaml.get("mot_variant", "base"))
+        mot_extras = ImprovedMoTExtras.from_mapping(raw_yaml.get("mot_extras"))
+        if mot_variant == "improved":
+            mot_extras = replace(
+                mot_extras,
+                use_rmsnorm=mot_extras.use_rmsnorm and not args.no_rmsnorm,
+                use_qk_norm=mot_extras.use_qk_norm and not args.no_qk_norm,
+                use_swiglu=mot_extras.use_swiglu and not args.no_swiglu,
+                use_time_rope=mot_extras.use_time_rope and not args.no_time_rope,
+                fuse_state_in_adaln=mot_extras.fuse_state_in_adaln and not args.no_state_adaln,
+            )
 
-    config = PolicyConfig.from_mapping(raw_yaml)
-    vision_cfg = config.vision
-    if args.no_pretrained:
-        vision_cfg = replace(vision_cfg, pretrained=False, weights_path=None)
-    elif args.weights_path is not None:
-        vision_cfg = replace(vision_cfg, weights_path=str(args.weights_path))
-    config = replace(config, vision=vision_cfg)
+        config = PolicyConfig.from_mapping(raw_yaml)
+        vision_cfg = config.vision
+        if args.no_pretrained:
+            vision_cfg = replace(vision_cfg, pretrained=False, weights_path=None)
+        elif args.weights_path is not None:
+            vision_cfg = replace(vision_cfg, weights_path=str(args.weights_path))
+        config = replace(config, vision=vision_cfg)
 
     expected_state_dim = 9 if args.speed_conditioned else 8
     if config.state_dim != expected_state_dim:
@@ -149,7 +163,13 @@ def main(argv: list[str] | None = None) -> None:
     if config.vision.num_views != 2:
         raise ValueError(f"SWEEP-Bench droid_panda_v3 expects vision.num_views=2, got {config.vision.num_views}")
 
-    existing_registry = TaskRegistry.from_json(args.task_registry) if args.task_registry is not None else None
+    if args.task_registry is not None:
+        existing_registry = TaskRegistry.from_json(args.task_registry)
+    elif resume_payload is not None:
+        existing_registry = TaskRegistry(resume_payload["metadata"]["task_registry"]["task_to_id"])
+    else:
+        existing_registry = None
+
     episodes, task_registry = scan_sweep_roots(
         args.data,
         task_registry=existing_registry,
@@ -165,6 +185,8 @@ def main(argv: list[str] | None = None) -> None:
     speed_norm = DEFAULT_SPEED_NORM if args.speed_conditioned else None
     if args.norm_stats is not None:
         norm_artifact = json.loads(args.norm_stats.read_text(encoding="utf-8"))
+    elif resume_payload is not None:
+        norm_artifact = resume_payload["metadata"]["normalization"]["artifact"]
     else:
         print(f"[liteva-sweep] Computing normalization stats over {len(episodes)} episodes...")
         norm_artifact = compute_dataset_norm_stats(episodes, speed_norm=speed_norm)

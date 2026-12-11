@@ -12,8 +12,8 @@
 #
 # Examples:
 #   mkdir -p logs
-#   sbatch --export=ALL,CHECKPOINT=runs/liteva_hex_hist4/latest.pt,TASK=ConveyorHexSocket-v0,SPEED=0.25 slurm/eval.sbatch
-#   sbatch --export=ALL,MODE=sweep,CHECKPOINT=runs/liteva_hex_hist4/latest.pt,FAMILIES="ConveyorHexSocket-v0 StaticHexSocket-v0",SPEEDS="0.10,0.25,0.40" slurm/eval.sbatch
+#   sbatch --export=ALL,CHECKPOINT=runs/liteva_hex_hist4,TASK=ConveyorHexSocket-v0,SPEED=0.25 slurm/eval.sbatch
+#   sbatch --export=ALL,MODE=sweep,CHECKPOINT=runs/liteva_hex_hist4,FAMILIES="ConveyorHexSocket-v0 StaticHexSocket-v0",SPEEDS="0.10,0.25,0.40" slurm/eval.sbatch
 set -euo pipefail
 
 mkdir -p logs
@@ -23,7 +23,7 @@ export PYTHONUNBUFFERED=1
 echo "Host: $(hostname) | Job: ${SLURM_JOB_ID:-local} | GPUs: ${CUDA_VISIBLE_DEVICES:-unset}"
 nvidia-smi -L
 
-CHECKPOINT="${CHECKPOINT:?Pass CHECKPOINT=... via sbatch --export=ALL,CHECKPOINT=runs/.../latest.pt}"
+CHECKPOINT="${CHECKPOINT:?Pass CHECKPOINT=... (run dir or step_*.pt) via sbatch --export=ALL,CHECKPOINT=runs/...}"
 HOST="127.0.0.1"
 PORT="$((8000 + (${SLURM_JOB_ID:-0} % 1000)))"
 
