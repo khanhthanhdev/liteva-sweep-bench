@@ -17,12 +17,25 @@ SWEEP_BENCH_DIR="${SWEEP_BENCH_DIR:-$ROOT_DIR/third_party/SWEEP-Bench}"
 INSTALL_SIM_ASSETS="${INSTALL_SIM_ASSETS:-0}"
 SKIP_SWEEP_VENV="${SKIP_SWEEP_VENV:-0}"
 
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
 echo "==> [1/6] Checking uv..."
 if ! command -v uv >/dev/null 2>&1; then
     echo "Installing uv..."
-    curl -LsSf https://astral.sh/uv/install.sh | sh
-    export PATH="$HOME/.local/bin:$PATH"
+    if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
+        python3 -m pip install --user uv || python3 -m pip install --user --break-system-packages uv
+    elif curl -LsSf https://astral.sh/uv/install.sh | sh; then
+        true
+    else
+        echo "Falling back to GitHub release binary for uv..."
+        ARCH="$(uname -m)"
+        mkdir -p "$HOME/.local/bin"
+        curl -LsSf "https://github.com/astral-sh/uv/releases/latest/download/uv-${ARCH}-unknown-linux-gnu.tar.gz" \
+            | tar -xz --strip-components=1 -C "$HOME/.local/bin"
+    fi
+    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 fi
+command -v uv >/dev/null 2>&1 || { echo "ERROR: Failed to install uv. Please install manually: pip install --user uv" >&2; exit 1; }
 
 echo "==> [2/6] Cloning LiteVA and SWEEP-Bench (if needed)..."
 mkdir -p "$ROOT_DIR/third_party"
