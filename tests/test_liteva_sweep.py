@@ -245,3 +245,156 @@ def test_patch_sweep_bench_idempotent(tmp_path: Path):
     cli_py = (sb / "scripts" / "eval.py").read_text(encoding="utf-8")
     assert cli_py.count('"liteva",') == 1
     assert '"liteva"' in cli_py.split("_SPEED_TOKEN_POLICIES", 1)[1]
+
+
+def _write_test_mp4(path: Path, frames_rgb: list[np.ndarray], fps: int = 20) -> None:
+    import av
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    h, w, _ = frames_rgb[0].shape
+    with av.open(str(path), mode="w") as container:
+        stream = container.add_stream("mpeg4", rate=fps)
+        stream.width = w
+        stream.height = h
+        stream.pix_fmt = "yuv420p"
+        for rgb in frames_rgb:
+            frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+            for pkt in stream.encode(frame):
+                container.mux(pkt)
+        for pkt in stream.encode():
+            container.mux(pkt)
+
+
+def _make_fake_sweep_v3_dataset(
+    root: Path,
+    *,
+    num_episodes: int = 2,
+    length: int = 10,
+    belt_speeds: tuple[float, ...] = (0.15, 0.35),
+    fps: int = 20,
+) -> Path:
+    (root / "meta" / "episodes" / "chunk-000").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "chunk-000").mkdir(parents=True, exist_ok=True)
+
+    info = {
+        "codebase_version": "v3.0",
+        "robot_type": "panda",
+        "total_episodes": num_episodes,
+        "total_frames": num_episodes * length,
+        "chunks_size": 1000,
+        "fps": fps,
+        "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
+        "video_path": "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4",
+        "features": {
+            "observation.images.exterior": {"dtype": "video", "shape": [64, 64, 3]},
+            "observation.images.wrist": {"dtype": "video", "shape": [64, 64, 3]},
+            "observation.state": {"dtype": "float32", "shape": [8]},
+            "action": {"dtype": "float32", "shape": [8]},
+            "belt_speed": {"dtype": "float32", "shape": [1]},
+        },
+    }
+    (root / "meta" / "info.json").write_text(json.dumps(info), encoding="utf-8")
+
+    rng = np.random.default_rng(123)
+    ext_frames: list[np.ndarray] = []
+    wrist_frames: list[np.ndarray] = []
+    all_states: list[list[float]] = []
+    all_actions: list[list[float]] = []
+    all_speeds: list[float] = []
+    ep_meta_rows: dict[str, list[object]] = {
+        "episode_index": [],
+        "tasks": [],
+        "length": [],
+        "data/chunk_index": [],
+        "data/file_index": [],
+        "dataset_from_index": [],
+        "dataset_to_index": [],
+        "videos/observation.images.exterior/chunk_index": [],
+        "videos/observation.images.exterior/file_index": [],
+        "videos/observation.images.exterior/from_timestamp": [],
+        "videos/observation.images.exterior/to_timestamp": [],
+        "videos/observation.images.wrist/chunk_index": [],
+        "videos/observation.images.wrist/file_index": [],
+        "videos/observation.images.wrist/from_timestamp": [],
+        "videos/observation.images.wrist/to_timestamp": [],
+        "stats/belt_speed/mean": [],
+    }
+
+    for ep in range(num_episodes):
+        sp = belt_speeds[ep % len(belt_speeds)]
+        g_from = ep * length
+        g_to = g_from + length
+        t_from = g_from / fps
+        t_to = g_to / fps
+        ep_meta_rows["episode_index"].append(ep)
+        ep_meta_rows["tasks"].append(["pick up the yellow box from the conveyor belt"])
+        ep_meta_rows["length"].append(length)
+        ep_meta_rows["data/chunk_index"].append(0)
+        ep_meta_rows["data/file_index"].append(0)
+        ep_meta_rows["dataset_from_index"].append(g_from)
+        ep_meta_rows["dataset_to_index"].append(g_to)
+        ep_meta_rows["videos/observation.images.exterior/chunk_index"].append(0)
+        ep_meta_rows["videos/observation.images.exterior/file_index"].append(0)
+        ep_meta_rows["videos/observation.images.exterior/from_timestamp"].append(t_from)
+        ep_meta_rows["videos/observation.images.exterior/to_timestamp"].append(t_to)
+        ep_meta_rows["videos/observation.images.wrist/chunk_index"].append(0)
+        ep_meta_rows["videos/observation.images.wrist/file_index"].append(0)
+        ep_meta_rows["videos/observation.images.wrist/from_timestamp"].append(t_from)
+        ep_meta_rows["videos/observation.images.wrist/to_timestamp"].append(t_to)
+        ep_meta_rows["stats/belt_speed/mean"].append([sp])
+
+        joints = rng.normal(size=(length, 7)).astype(np.float32)
+        gripper = rng.uniform(0.0, 1.0, size=(length, 1)).astype(np.float32)
+        states = np.concatenate([joints, gripper], axis=1)
+        actions = np.concatenate([joints + 0.02, gripper], axis=1)
+        for t in range(length):
+            all_states.append(states[t].tolist())
+            all_actions.append(actions[t].tolist())
+            all_speeds.append(sp)
+            ext_frames.append(np.full((64, 64, 3), (ep * 60 + t * 10) % 255, dtype=np.uint8))
+            wrist_frames.append(np.full((64, 64, 3), (30 + ep * 50 + t * 8) % 255, dtype=np.uint8))
+
+    pq.write_table(
+        pa.table({"observation.state": all_states, "action": all_actions, "belt_speed": all_speeds}),
+        root / "data" / "chunk-000" / "file-000.parquet",
+    )
+    pq.write_table(pa.table(ep_meta_rows), root / "meta" / "episodes" / "chunk-000" / "file-000.parquet")
+    _write_test_mp4(root / "videos" / "observation.images.exterior" / "chunk-000" / "file-000.mp4", ext_frames, fps)
+    _write_test_mp4(root / "videos" / "observation.images.wrist" / "chunk-000" / "file-000.mp4", wrist_frames, fps)
+    return root
+
+
+@pytest.mark.parametrize("n_vision_history,speed_cond", [(1, False), (4, False), (1, True)])
+def test_v3_video_dataset_and_policy_forward(tmp_path: Path, n_vision_history: int, speed_cond: bool):
+    ds_root = _make_fake_sweep_v3_dataset(tmp_path / "sweep80_v3", num_episodes=2, length=10)
+    episodes, registry = scan_sweep_roots([ds_root], speed_conditioned=speed_cond)
+    assert len(episodes) == 2
+    assert all(ep.format_version == "v3.0" for ep in episodes)
+    assert episodes[0].belt_speed == pytest.approx(0.15)
+    assert episodes[1].belt_speed == pytest.approx(0.35)
+    assert episodes[1].row_offset == 10
+    assert episodes[1].ext_from_frame == 10
+
+    speed_norm = DEFAULT_SPEED_NORM if speed_cond else None
+    stats = compute_dataset_norm_stats(episodes, speed_norm=speed_norm)
+    normalizer = SweepNormalizer(stats, mode="bounds_99")
+
+    ext_hist = (-3, -2, -1) if n_vision_history == 4 else None
+    dataset = SweepBenchDataset(
+        episodes,
+        normalizer,
+        action_horizon=16,
+        n_history=5,
+        n_vision_history=n_vision_history,
+        exterior_history=ext_hist,
+        image_size=64,
+    )
+    assert len(dataset) == 20
+
+    # Test frames from both episode 0 and episode 1 (non-zero row_offset and video from_frame)
+    batch = collate_policy_batches([dataset[0], dataset[14]])
+    cfg = _tiny_policy_config(n_vision_history=n_vision_history, state_dim=9 if speed_cond else 8)
+    policy = VisionActionPolicy(cfg)
+    loss_out = policy(batch)
+    assert torch.isfinite(loss_out.loss)
+    loss_out.loss.backward()

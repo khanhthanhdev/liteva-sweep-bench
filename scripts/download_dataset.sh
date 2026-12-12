@@ -5,7 +5,10 @@
 #   # Option A: Collect a quick local ConveyorHexSocket-v0 dataset (4 speeds x 20 eps, ~2 min on GPU)
 #   MODE=collect bash scripts/download_dataset.sh
 #
-#   # Option B: Download the official 80-task SWEEP-Bench dataset from Hugging Face
+#   # Option B (Recommended for <=80 GB disk quotas): Download compact LeRobot v3.0 AV1 SWEEP-80 (8.6 GB)
+#   MODE=hf_av1 bash scripts/download_dataset.sh
+#
+#   # Option C: Download the raw 180 GB SWEEP-Bench dataset from Hugging Face
 #   MODE=hf bash scripts/download_dataset.sh
 set -euo pipefail
 
@@ -20,13 +23,27 @@ fi
 
 mkdir -p "$DATA_DIR"
 
-if [ "$MODE" = "hf" ]; then
-    OUT_DIR="${OUT_DIR:-$DATA_DIR/SWEEP-Bench}"
-    echo "==> Downloading Damin3927/SWEEP-Bench from Hugging Face into $OUT_DIR..."
+if [ "$MODE" = "hf_av1" ]; then
+    HF_REPO_ID="${HF_REPO_ID:-thanhkt/sweep80_av1}"
+    OUT_DIR="${OUT_DIR:-$DATA_DIR/sweep80_av1}"
+    echo "==> Downloading compact AV1 dataset $HF_REPO_ID (8.6 GB, 80 tasks) into $OUT_DIR..."
     "$ROOT_DIR/.venv/bin/python" -c "
 from huggingface_hub import snapshot_download
 snapshot_download(
-    repo_id='Damin3927/SWEEP-Bench',
+    repo_id='$HF_REPO_ID',
+    repo_type='dataset',
+    local_dir='$OUT_DIR',
+)
+"
+    echo "Done! Compact SWEEP-80 AV1 dataset downloaded to $OUT_DIR"
+elif [ "$MODE" = "hf" ]; then
+    HF_REPO_ID="${HF_REPO_ID:-Damin3927/SWEEP-Bench}"
+    OUT_DIR="${OUT_DIR:-$DATA_DIR/SWEEP-Bench}"
+    echo "==> Downloading $HF_REPO_ID from Hugging Face into $OUT_DIR..."
+    "$ROOT_DIR/.venv/bin/python" -c "
+from huggingface_hub import snapshot_download
+snapshot_download(
+    repo_id='$HF_REPO_ID',
     repo_type='dataset',
     local_dir='$OUT_DIR',
 )

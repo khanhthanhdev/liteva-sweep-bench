@@ -58,6 +58,7 @@ if [ ! -d "$ROOT_DIR/.venv" ]; then
 fi
 uv pip install --python "$ROOT_DIR/.venv/bin/python" -e "$LITEVA_DIR[vision,dev]"
 uv pip install --python "$ROOT_DIR/.venv/bin/python" -e "$ROOT_DIR[dev]"
+uv pip install --python "$ROOT_DIR/.venv/bin/python" torchcodec || echo "Note: torchcodec unavailable; PyAV will be used for AV1 video decoding."
 
 echo "==> [4/6] Downloading pretrained ConvNeXt V2 Atto backbone..."
 PRETRAIN_DIR="$LITEVA_DIR/pretrain/convnext-v2-atto"

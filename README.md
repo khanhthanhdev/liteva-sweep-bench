@@ -118,9 +118,17 @@ Collects 20 episodes each at 0.10, 0.25, 0.40 m/s and static for `ConveyorHexSoc
 MODE=collect CUDA_VISIBLE_DEVICES=0 bash scripts/download_dataset.sh
 ```
 
-### Option B: Official 80-Task SWEEP-Bench Dataset (Hugging Face)
+### Option B (Recommended for <=80 GB Quotas): Compact 80-Task SWEEP-80 AV1 Dataset (8.6 GB)
 
-Downloads [`Damin3927/SWEEP-Bench`](https://huggingface.co/datasets/Damin3927/SWEEP-Bench) into `datasets/SWEEP-Bench` (check `quota -s` first on HPC):
+Downloads [`thanhkt/sweep80_av1`](https://huggingface.co/datasets/thanhkt/sweep80_av1) (all 16,000 episodes / 80 tasks, 224×224 AV1 video, LeRobot v3.0) into `datasets/sweep80_av1`:
+
+```bash
+MODE=hf_av1 bash scripts/download_dataset.sh
+```
+
+### Option C: Raw 80-Task SWEEP-Bench Parquet Dataset (180 GB)
+
+Downloads [`Damin3927/SWEEP-Bench`](https://huggingface.co/datasets/Damin3927/SWEEP-Bench) into `datasets/SWEEP-Bench` (requires >200 GB free disk):
 
 ```bash
 MODE=hf bash scripts/download_dataset.sh
